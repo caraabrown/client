@@ -469,39 +469,52 @@ function sess() { return sessions[activeId] || null; }
 // INIT
 // ═══════════════════════════════════════════
 window.addEventListener('DOMContentLoaded', () => {
-  // Restore credentials
+  // 1. Restore sessions first (so updateIntelTab etc don't throw)
+  try { sessions = JSON.parse(localStorage.getItem(LS_SESSIONS) || '{}'); } catch(e) { sessions = {}; }
+
+  // 2. Restore credentials
   const ak = localStorage.getItem(LS_API_KEY);
   if (ak) { document.getElementById('apiKey').value = ak; updateKeyStatus(ak); }
   const gh = localStorage.getItem(LS_GH_TOKEN);
-  if (gh) { document.getElementById('ghToken').value = gh; }
+  if (gh) { document.getElementById('ghToken').value = gh; setGistStatus('sync', 'TOKEN SET'); }
   gistId = localStorage.getItem(LS_GIST_ID);
 
-  // Restore system prompt
+  // 3. Restore system prompt
   const sp = localStorage.getItem(LS_SYS_PROMPT);
   if (sp) document.getElementById('systemPrompt').value = sp;
   updateSPStats();
 
-  // Restore sessions
-  try { sessions = JSON.parse(localStorage.getItem(LS_SESSIONS) || '{}'); } catch(e) { sessions = {}; }
+  // 4. Render sidebar
   renderSidebar();
 
-  // Load from Gist if token + gist present
+  // 5. Gist sync
   if (gh && gistId) syncFromGist();
 
-  // Key listeners
-  document.getElementById('apiKey').addEventListener('input', e => {
+  // 6. Key input listeners — input + change + blur covers typing, paste, autofill
+  function saveKey(e) {
     const v = e.target.value.trim();
     localStorage.setItem(LS_API_KEY, v);
     updateKeyStatus(v);
-  });
-  document.getElementById('ghToken').addEventListener('input', e => {
+  }
+  const akEl = document.getElementById('apiKey');
+  akEl.addEventListener('input', saveKey);
+  akEl.addEventListener('change', saveKey);
+  akEl.addEventListener('blur', saveKey);
+
+  function saveGhToken(e) {
     const v = e.target.value.trim();
     localStorage.setItem(LS_GH_TOKEN, v);
     if (v) setGistStatus('sync','TOKEN SET');
-  });
-  document.getElementById('systemPrompt').addEventListener('input', () => {
+  }
+  const ghEl = document.getElementById('ghToken');
+  ghEl.addEventListener('input', saveGhToken);
+  ghEl.addEventListener('change', saveGhToken);
+  ghEl.addEventListener('blur', saveGhToken);
+
+  const spEl = document.getElementById('systemPrompt');
+  spEl.addEventListener('input', () => {
     updateSPStats();
-    localStorage.setItem(LS_SYS_PROMPT, document.getElementById('systemPrompt').value);
+    localStorage.setItem(LS_SYS_PROMPT, spEl.value);
   });
 
   const ta = document.getElementById('prompt');
@@ -755,13 +768,23 @@ async function sendMessage() {
   if (!apiKey || !apiKey.startsWith('sk-ant-')) {
     showSysMsg('⚠ Valid Anthropic API key required (sk-ant-…)', 'var(--red)'); return;
   }
-  if (!activeId) { newSession(); }
 
   const ta = document.getElementById('prompt');
   const text = ta.value.trim();
   if (!text && attachedImages.length === 0) return;
 
+  // Ensure an active session exists before any other logic
+  if (!activeId || !sessions[activeId]) {
+    const id = 'sess_' + Date.now();
+    sessions[id] = { id, name:'New Chat', created: Date.now(), messages:[], turns:[], catTotals:{}, tokIn:0, tokOut:0 };
+    activeId = id;
+    saveSessions();
+    renderSidebar();
+  }
+
   const s = sess();
+  if (!s) { showSysMsg('⚠ Could not create session.', 'var(--red)'); return; }
+
   const rule = autoClassifyAndDisplay(text, attachedImages.length);
 
   // Build user content
